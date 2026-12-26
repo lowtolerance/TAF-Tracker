@@ -1,0 +1,94 @@
+import { presentation, activeMotion } from '../session/presentation.js';
+import { Disconnected } from '../session/index.js';
+
+const running = new WeakSet();
+
+// Apps are trusted functions, not a sandbox. A child is awaited like a dialog.
+// Only explicitly granted services cross the app boundary.
+export async function runApp(session, app, services = {}) {
+  if (session.closed) throw new Disconnected();
+  if (running.has(session) || session.reading || session.transferring) throw new Error('Session already in use');
+  running.add(session);
+
+  async function enter(fn, grants, parentSignal) {
+    const scope = new AbortController();
+    const signal = AbortSignal.any([parentSignal, scope.signal]);
+    // A view normally passes the same lifetime signal to every idle read.
+    // Share its composite only inside this app, without retaining old callers.
+    const readSignals = new WeakMap();
+    let suspended = false;
+    function active() {
+      signal.throwIfAborted();
+      if (suspended) throw new Error('Application suspended');
+    }
+    const output = presentation.get(session);
+    const view = Object.freeze({
+      signal, services:Object.freeze({...grants}),
+      get screen() { active(); return session.screen; },
+      get cols() { return session.cols; },
+      get rows() { return session.rows; },
+      get inputPending() { active(); return session.queue.length > 0; },
+      get canCheckpoint() {
+        return !signal.aborted && !suspended && !session.reading && !session.transferring &&
+          !output?.mouse?.active && !session.queue.length;
+      },
+      flush() { active(); session.flush(); },
+      openPointer() {
+        active();
+        return output?.mouse?.open(signal, active);
+      },
+      key(ms, cancel) {
+        active();
+        if (!cancel) return session.key(ms, signal);
+        let combined = readSignals.get(cancel);
+        if (!combined) {
+          combined = AbortSignal.any([signal, cancel]);
+          readSignals.set(cancel, combined);
+        }
+        return session.key(ms, combined);
+      },
+      async push(child, childServices = {}) {
+        active();
+        if (session.reading || session.transferring) throw new Error('Finish input or transfer before opening a child');
+        const s = session.screen;
+        const saved = s.snapshot(), cursor = {...s.cursor};
+        const motion = activeMotion.get(view);
+        motion?.suspend();
+        const resumePointer = output?.mouse?.suspend();
+        suspended = true;
+        try {
+          return await enter(child, childServices, signal);
+        } finally {
+          suspended = false;
+          if (!signal.aborted) {
+            if (s.cols === saved.cols && s.rows === saved.rows) {
+              s.restore(saved);
+              s.cursor = cursor;
+            } else {
+              s.clear();
+              s.hideCursor();
+            }
+            s.invalidate();
+            resumePointer?.();
+            motion?.resume();
+          }
+        }
+      },
+    });
+    presentation.set(view,output);
+    try {
+      const result = await fn(view);
+      active();
+      return result;
+    } finally {
+      scope.abort();
+    }
+  }
+
+  try { return await enter(app, services, session.signal); }
+  finally { running.delete(session); }
+}
+
+export { createLiveResource, createLiveApp, readJsonFile, watchJsonFile } from './live.js';
+export { createAppRegistry, createUpdateManager } from './migration.js';
+
