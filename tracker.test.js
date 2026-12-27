@@ -37,3 +37,29 @@ test('render length, rate, silent rows, all voices and bad imports',()=>{
   song.patterns[0][0]=999
   assert.throws(()=>validate(song))
 })
+
+import {Screen} from './vendor/src/term/screen.js'
+test('classic edit-only view hides ungranted actions and fits its title',async()=>{
+  const screen=new Screen(80,25)
+  await tracker({screen,cols:80,rows:25,flush(){},capabilities:{pointer:false,encoding:'cp437'},
+    services:{title:'界 tracker'},key(){
+      const text=screen.ch.join('')
+      assert.doesNotMatch(text,/ PLAY | P FM /)
+      assert.ok(text.includes('? tracker'))
+      return {name:'char',ch:'q'}
+    }})
+})
+test('reduced motion keeps the editing row and honors one fps during playback',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:0})
+  const screen=new Screen(80,25)
+  let i=0,killed=false
+  await tracker({screen,cols:80,rows:25,flush(){},capabilities:{reducedMotion:true,maxFPS:1,pointer:false},
+    services:{play:()=>({kill(){killed=true}})},key(ms){
+      if(i++===0)return {name:'char',ch:' '}
+      assert.equal(ms,1000)
+      if(i===2){t.mock.timers.tick(1000);return null}
+      assert.equal(screen.bg[3*80],11)
+      return {name:'char',ch:'q'}
+    }})
+  assert.ok(killed)
+})

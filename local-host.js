@@ -8,23 +8,31 @@ import {runApp} from './vendor/src/runtime/index.js'
 
 export function options(argv) {
   const args=[],flags=new Set()
-  let literal=false
+  let literal=false,linkBytesPerSecond
   for(const arg of argv){
     if(!literal && arg==='--'){literal=true;continue}
-    if(!literal && ['--ansi','--detect','--keyboard-only','--client-report'].includes(arg)) flags.add(arg)
+    if(!literal && (arg==='--bytes-per-second'||arg.startsWith('--bytes-per-second='))){
+      const raw=arg.slice('--bytes-per-second='.length)
+      if(linkBytesPerSecond!==undefined||!/^\d+$/.test(raw)||!Number.isSafeInteger(+raw)||+raw<1)
+        throw Error('Use one --bytes-per-second=N with a positive whole number')
+      linkBytesPerSecond=+raw
+      continue
+    }
+    if(!literal && ['--reduced-motion','--ansi','--detect','--keyboard-only','--client-report'].includes(arg)) flags.add(arg)
     else args.push(arg)
   }
   if(flags.has('--ansi') && flags.has('--detect')) throw Error('Choose --ansi or --detect')
-  return {args,ansi:flags.has('--ansi'),detect:flags.has('--detect'),
+  return {args,linkBytesPerSecond,reducedMotion:flags.has('--reduced-motion'),ansi:flags.has('--ansi'),detect:flags.has('--detect'),
     keys:flags.has('--keyboard-only'),report:flags.has('--client-report')}
 }
 
 export async function launch(app,services,settings,{interrupt=true,input,output,log=console.error}={}){
   const {ansi,detect,keys,report}=settings
   const wire=stdioTransport({interrupt,input,output,caps:ansi?makeCaps('ansi'):undefined})
+  wire.reducedMotion=settings.reducedMotion===true
   let session
   try{
-    session=await openLocalSession(wire,{detect,mouse:keys||ansi?'none':undefined,diagnostics:report})
+    session=await openLocalSession(wire,{detect,linkBytesPerSecond:settings.linkBytesPerSecond,mouse:keys||ansi?'none':undefined,diagnostics:report})
     return await runApp(session,app,services)
   }catch(error){
     if(!(error instanceof Disconnected))throw error
