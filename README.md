@@ -64,6 +64,7 @@ matching options. Audio, file access and network permissions remain independent.
 The vendored runtime source is pinned in `vendor/TAF-REVISION`. Embedded hosts
 own their connection and should supply the scoped TAF app view directly.
 
-### Local terminal settings
-
-Pass `--bytes-per-second=2400` to give TAF an estimated **byte** budget per second. The session updates its suggested frame rate from actual writes and drain pressure. This is a rendering hint, not a transfer limit. `--reduced-motion` sets the caller's motion preference. Both work with passive `--ansi` and with opt-in `--detect`. Use `--` before literal filenames that resemble options. The offline terminal subset is pinned in [TAF-REVISION](vendor/TAF-REVISION).
+Pass `--bytes-per-second=2400` for adaptive drawing based on an estimated
+link speed. File transfers keep their own limits. Use `--reduced-motion`
+to set the caller's motion preference. Both work with passive `--ansi`
+and with opt-in `--detect`.
