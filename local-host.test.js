@@ -42,7 +42,43 @@ for(const mode of ['ansi','passive','detect'])test('W10.9 local '+mode+' single 
   assert.equal(input.isRaw,false)
   assert.equal(queries,mode==='detect'?2:0)
   assert.doesNotMatch(JSON.stringify(report),/private-test-content|u001b/)
+  assert.equal(report.state,'open')
+  assert.ok(report.effective.maxFPS>0)
+  assert.equal(report.effective.pointerMode,'none')
   assert.equal(report.negotiation.status,mode==='detect'?'complete':'passive')
   assert.doesNotMatch(bytes,/\x1b\[\?100[02]h|\x1b\]52;|SyncTERM:/)
+  input.destroy()
+})
+
+test('W10.9 pointer mode is released before publishing the last active report',async t=>{
+  const term=process.env.TERM
+  t.after(()=>{if(term===undefined)delete process.env.TERM;else process.env.TERM=term})
+  process.env.TERM='xterm-256color'
+  const input=Object.assign(new PassThrough(),{isTTY:true,setRawMode(on){this.isRaw=on}})
+  let bytes='',report
+  const output=Object.assign(new Writable({write(chunk,enc,done){
+    bytes+=chunk.toString('latin1')
+    done()
+  }}),{isTTY:true,columns:80,rows:25})
+  await launch(async ui=>{
+    assert.equal(ui.capabilities.pointer,true)
+    const pointer=ui.openPointer()
+    try{
+      pointer.flush(1)
+      input.write('\x1b[<0;4;3M')
+      const click=await pointer.read(1000)
+      assert.equal(click.action,'press')
+      assert.equal(click.col,3)
+      assert.equal(click.row,2)
+    }finally{pointer.close()}
+  },{},options(['--client-report']),{input,output,log:s=>{
+    assert.equal(input.isRaw,false)
+    assert.ok(bytes.includes('\x1b[?1000h'))
+    assert.ok(bytes.lastIndexOf('\x1b[?1000l')>bytes.lastIndexOf('\x1b[?1000h'))
+    report=JSON.parse(s)
+  }})
+  assert.equal(report.state,'open')
+  assert.equal(report.effective.pointerMode,'sgr')
+  assert.equal(input.listenerCount('data'),0)
   input.destroy()
 })

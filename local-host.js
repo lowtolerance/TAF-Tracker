@@ -29,7 +29,14 @@ export async function launch(app,services,settings,{interrupt=true,input,output,
   }catch(error){
     if(!(error instanceof Disconnected))throw error
   }finally{
-    try{session?.close()}finally{wire.close()}
-    if(report&&session)log(JSON.stringify(clientDiagnostics(session)))
+    // Sample the effective session while it can still render. Close the
+    // terminal before writing anything to the diagnostic stream.
+    let snapshot
+    try{
+      if(report&&session)snapshot=clientDiagnostics(session)
+    }finally{
+      try{session?.close()}finally{wire.close()}
+    }
+    if(snapshot)log(JSON.stringify(snapshot))
   }
 }
