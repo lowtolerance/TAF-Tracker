@@ -1,0 +1,1 @@
+{"name":"@lowtolerance/taf","type":"module","private":true,"exports":{"./term/*":"./src/term/*.js"}}

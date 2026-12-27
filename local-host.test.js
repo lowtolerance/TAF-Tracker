@@ -1,0 +1,48 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {PassThrough,Writable} from 'node:stream'
+import {launch,options} from './local-host.js'
+
+test('W10.9 local launcher preserves positional arguments and explicit modes',()=>{
+  assert.deepEqual(options(['one','--detect','two','--','--ansi']).args,['one','two','--ansi'])
+  assert.throws(()=>options(['--detect','--ansi']))
+})
+for(const mode of ['ansi','passive','detect'])test('W10.9 local '+mode+' single reader and cleanup',async t=>{
+  const term=process.env.TERM
+  t.after(()=>{if(term===undefined)delete process.env.TERM;else process.env.TERM=term})
+  process.env.TERM='xterm-256color'
+  const input=Object.assign(new PassThrough(),{isTTY:true,setRawMode(on){this.isRaw=on}})
+  let bytes='',queries=0,report
+  const da='\x1b[?62;4c'
+  const output=Object.assign(new Writable({write(chunk,enc,done){
+    const packet=chunk.toString('latin1')
+    bytes+=packet
+    if(packet.includes('\x1b[c')){
+      queries++
+      const reply=queries===1?'x'+da:'\x1b[6;16;8t\x1b[?1006;2$y'+da
+      queueMicrotask(()=>input.write(reply))
+    }
+    done()
+  }}),{isTTY:true,columns:80,rows:25})
+  const flags=options(['--keyboard-only','--client-report',...(mode==='passive'?[]:['--'+mode])])
+  await launch(async ui=>{
+    const caps=ui.capabilities
+    assert.equal(caps.pointer,false)
+    assert.equal(caps.drag,false)
+    assert.equal(caps.audio.supported,false)
+    assert.equal(caps.client,undefined)
+    if(mode==='ansi')assert.equal(caps.encoding,'cp437')
+    assert.equal(input.listenerCount('data'),1)
+    if(mode!=='detect')input.write('x')
+    assert.equal((await ui.key(2000))?.ch,'x')
+    ui.screen.put(0,0,'private-test-content')
+    ui.flush()
+  },{},flags,{input,output,log:s=>{report=JSON.parse(s)}})
+  assert.equal(input.listenerCount('data'),0)
+  assert.equal(input.isRaw,false)
+  assert.equal(queries,mode==='detect'?2:0)
+  assert.doesNotMatch(JSON.stringify(report),/private-test-content|u001b/)
+  assert.equal(report.negotiation.status,mode==='detect'?'complete':'passive')
+  assert.doesNotMatch(bytes,/\x1b\[\?100[02]h|\x1b\]52;|SyncTERM:/)
+  input.destroy()
+})

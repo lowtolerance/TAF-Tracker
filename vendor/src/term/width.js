@@ -51,4 +51,3 @@ export function truncate(s, max) {
 }
 
 export const pad = (s, n) => { s = truncate(s, n); return s + ' '.repeat(Math.max(0, n - strWidth(s))); };
-

@@ -1,3 +1,6 @@
+import {viewCapabilities} from '../session/capabilities.js';
+import { applicationScopes } from './scope.js';
+import { watchService } from '../services/observation.js';
 import { presentation, activeMotion } from '../session/presentation.js';
 import { Disconnected } from '../session/index.js';
 
@@ -12,7 +15,9 @@ export async function runApp(session, app, services = {}) {
 
   async function enter(fn, grants, parentSignal) {
     const scope = new AbortController();
-    const signal = AbortSignal.any([parentSignal, scope.signal]);
+    const external = applicationScopes.get(fn);
+    const signal = AbortSignal.any(external ? [parentSignal, scope.signal, external] : [parentSignal, scope.signal]);
+    signal.throwIfAborted();
     // A view normally passes the same lifetime signal to every idle read.
     // Share its composite only inside this app, without retaining old callers.
     const readSignals = new WeakMap();
@@ -22,8 +27,11 @@ export async function runApp(session, app, services = {}) {
       if (suspended) throw new Error('Application suspended');
     }
     const output = presentation.get(session);
+    output?.resetReader?.();
     const view = Object.freeze({
       signal, services:Object.freeze({...grants}),
+      get capabilities() { active(); return viewCapabilities(view); },
+      get reducedMotion() { return !!output?.reduced; },
       get screen() { active(); return session.screen; },
       get cols() { return session.cols; },
       get rows() { return session.rows; },
@@ -33,9 +41,9 @@ export async function runApp(session, app, services = {}) {
           !output?.mouse?.active && !session.queue.length;
       },
       flush() { active(); session.flush(); },
-      openPointer() {
+      openPointer(options) {
         active();
-        return output?.mouse?.open(signal, active);
+        return output?.mouse?.open(signal, active, options?.drag === true);
       },
       key(ms, cancel) {
         active();
@@ -61,6 +69,7 @@ export async function runApp(session, app, services = {}) {
         } finally {
           suspended = false;
           if (!signal.aborted) {
+            output?.resetReader?.();
             if (s.cols === saved.cols && s.rows === saved.rows) {
               s.restore(saved);
               s.cursor = cursor;
@@ -76,12 +85,24 @@ export async function runApp(session, app, services = {}) {
       },
     });
     presentation.set(view,output);
+    const observer = output?.debug;
+    // An unobserved caller sharing a grant also makes attribution ambiguous.
+    // Keep ownership tied to the app scope even if a recorder detaches early.
+    const releaseEvents = watchService(view.services.interop,observer?.service);
+    const releaseAudio = watchService(view.services.audio,observer?.service);
+    observer?.enter();
     try {
       const result = await fn(view);
       active();
       return result;
+    } catch (error) {
+      if (!(error instanceof Disconnected) && !signal.aborted) observer?.fault('application');
+      throw error;
     } finally {
       scope.abort();
+      releaseEvents?.();
+      releaseAudio?.();
+      observer?.leave();
     }
   }
 
@@ -91,4 +112,3 @@ export async function runApp(session, app, services = {}) {
 
 export { createLiveResource, createLiveApp, readJsonFile, watchJsonFile } from './live.js';
 export { createAppRegistry, createUpdateManager } from './migration.js';
-

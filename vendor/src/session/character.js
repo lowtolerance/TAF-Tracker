@@ -6,4 +6,3 @@ export function character(ch, key) {
   if (key.alt === true) event.alt = true;
   return event;
 }
-

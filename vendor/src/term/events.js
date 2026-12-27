@@ -1,12 +1,13 @@
 import { StringDecoder } from 'node:string_decoder';
 import { decodeCP437 } from './cp437.js';
 import { createKeyDecoder } from './decoder.js';
+import { kittyKey } from './kitty-keys.js';
 import { parseKeys } from './input.js';
 
 const ESC = '\x1b';
 const OPEN = ESC + '[200~', CLOSE = ESC + '[201~', SGR = ESC + '[<', LEGACY = ESC + '[M';
 
-function pointerEvent(report, {cols, rows, revision}, lastButton) {
+function pointerEvent(report, {cols, rows, revision}, lastButton, drag, pixels) {
   let code, col, row, release;
   if (report.startsWith(LEGACY)) {
     // DECSET 1000 sends three octets offset by 32. A release encodes
@@ -18,11 +19,15 @@ function pointerEvent(report, {cols, rows, revision}, lastButton) {
     release = (code & ~28) === 3;
     if (release) code = (code & 28) | lastButton;
   } else {
-    const match = /^\x1b\[<(\d{1,3});(\d{1,3});(\d{1,3})([Mm])$/.exec(report);
+    const match = /^\x1b\[<(\d{1,3});(\d{1,6});(\d{1,6})([Mm])$/.exec(report);
     if (!match) return;
     code = Number(match[1]);
     col = Number(match[2])-1;
     row = Number(match[3])-1;
+    if (pixels) {
+      col = Math.floor(col/pixels.width);
+      row = Math.floor(row/pixels.height);
+    }
     release = match[4] === 'm';
   }
   if (col < 0 || col >= cols || row < 0 || row >= rows) return;
@@ -30,6 +35,9 @@ function pointerEvent(report, {cols, rows, revision}, lastButton) {
   const base = {kind:'pointer', col, row, revision,
     shift:!!(code & 4), alt:!!(code & 8), ctrl:!!(code & 16)};
   if (button <= 2) return {...base, action:release ? 'release' : 'press', button, deltaRows:0};
+  // DECSET 1002. Never turn hover or secondary-button motion into a primary press.
+  if (drag && report.startsWith(SGR) && !release && button === 32)
+    return {...base, action:'move', button:0, deltaRows:0};
   if (!release && (button === 64 || button === 65))
     return {...base, action:'wheel', button:null, deltaRows:button === 64 ? -1 : 1};
 }
@@ -37,15 +45,16 @@ function pointerEvent(report, {cols, rows, revision}, lastButton) {
 // Framing only. The caller owns the queue and checks
 // revision again at dispatch. This decoder never writes to the terminal.
 export function createEventDecoder(emit, getLayout, {
-  pointer = 'none', bracketedPaste = false, encoding = 'utf8', escapeMs = 50,
+  keyboard, pixels, pointer = 'none', drag = false, bracketedPaste = false, encoding = 'utf8', escapeMs = 50,
   clock = globalThis, maxPasteBytes = 16384, onReject = () => {},
 } = {}) {
-  if (!['none','sgr','legacy'].includes(pointer) || typeof bracketedPaste !== 'boolean')
+  if (!['none','sgr','legacy'].includes(pointer) || typeof bracketedPaste !== 'boolean' ||
+      typeof drag !== 'boolean' || (drag && pointer !== 'sgr'))
     throw TypeError('Invalid input capabilities');
   if (!Number.isInteger(maxPasteBytes) || maxPasteBytes < 1 || maxPasteBytes > 65536)
     throw RangeError('Invalid paste limit');
   const key = value => emit({kind:'key', key:value});
-  if (pointer === 'none' && !bracketedPaste)
+  if (!keyboard && pointer === 'none' && !bracketedPaste)
     return createKeyDecoder(key, {encoding, escapeMs, clock});
   if (!['utf8','cp437'].includes(encoding)) throw TypeError('Invalid encoding');
   if (!Number.isInteger(escapeMs) || escapeMs < 1 || escapeMs > 1000)
@@ -61,7 +70,7 @@ export function createEventDecoder(emit, getLayout, {
   }
 
   let decoder, high, afterCR, seq, overflow, revision, timer, paste, expired;
-  let remaining, lastButton;
+  let remaining, lastButton, actionRevision;
   function cancel() {
     if (timer !== undefined) clock.clearTimeout(timer);
     timer = undefined;
@@ -95,11 +104,15 @@ export function createEventDecoder(emit, getLayout, {
       if (layout.revision !== revision) return onReject('stale');
       // Clients may understand 1000 but ignore the request for SGR encoding.
       const enabled = pointer === 'sgr' || (pointer === 'legacy' && report.startsWith(LEGACY));
-      const event = enabled && !overflow && pointerEvent(report, layout, lastButton);
+      const event = enabled && !overflow && pointerEvent(report, layout, lastButton, drag, pixels);
       if (!event) return onReject('pointer');
       if (event.action === 'press') lastButton = event.button;
       if (event.action === 'release') lastButton = 0;
       emit(event);
+    } else if (keyboard && /^\x1b\[(?:[IO]|(?:1(?:;\d+)?)?[ABCDHF]|[\d;:]*u|[\d;]*:[\d;:]*[@-~])$/.test(report)) {
+      const event = !overflow && kittyKey(report.replace(/^\x1b\[([ABCDHF])$/, '\x1b[1$1'));
+      if (!overflow && !actionRevision && /^\x1b\[[\d;]*[ABCDHF]$/.test(report)) return key(parseKeys(report)[0]);
+      if (event) keyboard.receive(event,actionRevision);
     } else {
       key(overflow ? {name:'unknown', seq:report} : parseKeys(report)[0]);
     }
@@ -161,6 +174,7 @@ export function createEventDecoder(emit, getLayout, {
         }
         if (seq) finish();
         revision = layoutNow().revision;
+        actionRevision = keyboard?.revision;
         seq = ESC;
         overflow = false;
         timer = clock.setTimeout(() => {
@@ -187,7 +201,7 @@ export function createEventDecoder(emit, getLayout, {
           remaining = 3;
         } else if (seq.startsWith(SGR)) {
           if (/[@-~]/.test(ch)) finish();
-        } else if (!prefix && !/[0-9;]/.test(ch)) finish();
+        } else if (!prefix && !(keyboard ? /[0-9;:]/ : /[0-9;]/).test(ch)) finish();
       } else {
         afterCR = ch === '\r';
         for (const value of parseKeys(ch)) key(value);
@@ -213,4 +227,3 @@ export function createEventDecoder(emit, getLayout, {
   }
   return {write, reset};
 }
-

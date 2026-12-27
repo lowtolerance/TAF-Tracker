@@ -52,3 +52,14 @@ listening. Save locally first. Check the station before retrying a lost receipt.
 No automatic airplay. The last 50 submissions are listed.
 
 Run npm test for the terminal, synthesis and local HTTP integration tests.
+
+
+## TAF 1.6 client support
+
+Use `npm start -- --detect` at an interactive terminal to negotiate capabilities once.
+Startup stays passive by default. Choose `--ansi` instead for keyboard-only CP437
+or add `--keyboard-only` to disable pointer input. Add `--client-report` for a
+redacted JSON report on stderr after exit. Use a literal `--` before filenames
+matching options. Audio, file access and network permissions remain independent.
+The vendored runtime source is pinned in `vendor/TAF-REVISION`. Embedded hosts
+own their connection and should supply the scoped TAF app view directly.

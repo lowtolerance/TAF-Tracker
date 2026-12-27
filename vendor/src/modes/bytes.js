@@ -165,4 +165,3 @@ export function byteMode({raw, encoding, backspace = 'bs', observe, signal, send
   }
   return {input,resume,run,open,finish};
 }
-

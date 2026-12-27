@@ -46,4 +46,3 @@ export function decodeCP437(buf) {
   for (const b of buf) s += b < 0x80 ? String.fromCharCode(b) : HIGH_CHARS[b - 0x80];
   return s;
 }
-

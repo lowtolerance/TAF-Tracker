@@ -183,4 +183,3 @@ export function watchJsonFile(path, resource, {
   void poll();
   return () => { stopped = true; clearTimeout(timer); };
 }
-
