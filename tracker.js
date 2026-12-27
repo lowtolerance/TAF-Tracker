@@ -8,7 +8,7 @@ export async function tracker(ui){
   const {song=fresh(),save,publish,play,title='untitled'}=ui.services
   let row=0,lane=0,page=0,oct=4,top=0,msg='',dialog='',dirty=false
   let player=null,start=0,history=[],clipboard=null,revision=0,layout=''
-  const pointer=ui.openPointer?.()
+  const pointer=ui.capabilities?.pointer===false?null:ui.openPointer?.()
   function stop(){player?.kill();player=null}
   function edit(){
     stop()
@@ -58,12 +58,13 @@ export async function tracker(ui){
         }
         for(let i=0;i<12;i++)bar(i*6,rows-3,' '+keys[i].toUpperCase()+note(12*(oct+1)+i)+' ',keys[i],i%2?14:15,4)
         bar(72,rows-3,' DEL ','delete')
-        bar(0,rows-2,' Arrows move   Space play   Del clear   Click cell then pitch   1-8 lane ',null,7,0)
+        bar(0,rows-2,' Arrows move   '+(play?'Space play':'W export')+'   Del clear   '+(pointer?'Click cell then pitch   ':'')+'1-8 lane ',null,7,0)
         bar(0,rows-1,(dialog?dialog+'  Y / Esc':msg||' Enter notes with Z S X D C V G B H N J M   /   One row = 1/16').slice(0,79),null,11,0)
       }
       let event
-      if(pointer){pointer.flush(revision);event=await pointer.read(player?30:undefined)}
-      else{ui.flush();event={key:await ui.key(player?30:undefined)}}
+      const refresh=player?Math.max(30,Math.ceil(1000/Math.max(2,ui.capabilities?.maxFPS ?? 34))):undefined
+      if(pointer){pointer.flush(revision);event=await pointer.read(refresh)}
+      else{ui.flush();event={key:await ui.key(refresh)}}
       if(!event)continue
       let cmd
       if(event.kind==='pointer'){

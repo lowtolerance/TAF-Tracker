@@ -42,4 +42,3 @@ export class MemoryTransport extends EventEmitter {
     this.emit('close');
   }
 }
-

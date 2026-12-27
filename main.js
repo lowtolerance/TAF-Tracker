@@ -1,6 +1,4 @@
-import {TerminalSession,Disconnected} from './vendor/src/session/index.js'
-import {runApp} from './vendor/src/runtime/index.js'
-import {stdioTransport} from './vendor/src/transport/stdio.js'
+import {launch,options} from './local-host.js'
 import {readFileSync,writeFileSync,existsSync,renameSync,mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -8,8 +6,9 @@ import {spawn} from 'node:child_process'
 import {tracker} from './tracker.js'
 import {fresh,validate,wav} from './song.js'
 import {publisher} from './publish.js'
+const settings=options(process.argv.slice(2))
 
-const title=process.argv[2]??'untitled'
+const title=settings.args[0]??'untitled'
 if(!/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,31}$/.test(title))throw Error('Use a short project title without a path')
 const path=title+'.tracker.json'
 const song=existsSync(path)?validate(JSON.parse(readFileSync(path,'utf8'))):fresh()
@@ -41,7 +40,4 @@ function play(song,done){
     return {kill(){stopped=true;proc.kill()}}
   }catch(e){clean();throw e}
 }
-const terminal=stdioTransport()
-try{await runApp(new TerminalSession(terminal),tracker,{song,title,save,play,publish})}
-catch(e){if(!(e instanceof Disconnected))throw e}
-finally{terminal.close()}
+await launch(tracker,{song,title,save,play,publish},settings)

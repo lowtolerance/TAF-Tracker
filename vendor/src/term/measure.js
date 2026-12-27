@@ -1,5 +1,5 @@
-import { encodeCP437, decodeCP437 } from './cp437.js';
-import { charWidth } from './width.js';
+import { encodeCP437, decodeCP437 } from '@lowtolerance/taf/term/cp437';
+import { charWidth } from '@lowtolerance/taf/term/width';
 
 const graphemes = new Intl.Segmenter('und', {granularity: 'grapheme'});
 
@@ -56,4 +56,3 @@ export function clip(runs, maxCells) {
   }
   return result;
 }
-

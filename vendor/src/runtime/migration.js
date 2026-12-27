@@ -374,4 +374,3 @@ export function createUpdateManager({onEvent = () => {}, maxBytes, sourceBytes =
     },
   });
 }
-

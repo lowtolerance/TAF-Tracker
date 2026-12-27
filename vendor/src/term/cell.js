@@ -37,4 +37,3 @@ export function setCell(grid, x, y, ch, fg, bg, at) {
   grid.bg[i] = bg;
   grid.at[i] = at;
 }
-
