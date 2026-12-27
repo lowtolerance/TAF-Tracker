@@ -1,3 +1,4 @@
+import {clip,measure} from './vendor/src/term/measure.js'
 import {fresh,pattern,voices,note} from './song.js'
 
 const keys='zsxdcvgbhnjm'
@@ -19,11 +20,12 @@ export async function tracker(ui){
   try{
     while(true){
       const {screen:s,cols,rows}=ui
+      const still=ui.reducedMotion||ui.capabilities?.reducedMotion
       const h=clamp(rows-6,32),small=cols<80||rows<14
       if(player){
         const pos=Math.floor((Date.now()-start)*song.bpm/15000)
         if(pos>=song.patterns.length*32)stop()
-        else{page=Math.floor(pos/32);row=pos%32}
+        else if(!still){page=Math.floor(pos/32);row=pos%32}
       }
       top=clamp(Math.min(row,Math.max(top,row-h+1)),32-h)
       const id=[cols,rows,top,page,dialog].join('/')
@@ -37,10 +39,10 @@ export async function tracker(ui){
       if(small)bar(0,0,dialog?'Y confirm / Esc cancel':'Resize to 80x14 or Q to exit')
       else{
         bar(0,0,' TAF / TRACKER ',null,0,14)
-        bar(16,0,(dirty?'*':' ')+title.slice(0,24),null,15,0)
-        bar(43,0,player?' STOP ':' PLAY ',' ',0,10)
+        bar(16,0,(dirty?'*':' ')+clip(measure(title,{encoding:ui.capabilities?.encoding??'utf8',width:'grapheme'}),24),null,15,0)
+        if(play)bar(43,0,player?' STOP ':' PLAY ',' ',0,10)
         bar(50,0,' W SAVE ','w')
-        bar(59,0,' P FM ','p',0,13)
+        if(publish)bar(59,0,' P FM ','p',0,13)
         bar(66,0,' U UNDO ','u')
         bar(74,0,' Q ','q')
         bar(0,1,' - ','-');bar(3,1,' BPM '+song.bpm.toString().padStart(3)+' ',null,11,0);bar(12,1,' + ','+')
@@ -62,12 +64,13 @@ export async function tracker(ui){
         bar(0,rows-1,(dialog?dialog+'  Y / Esc':msg||' Enter notes with Z S X D C V G B H N J M   /   One row = 1/16').slice(0,79),null,11,0)
       }
       let event
-      const refresh=player?Math.max(30,Math.ceil(1000/Math.max(2,ui.capabilities?.maxFPS ?? 34))):undefined
+      const refresh=player?Math.max(still?250:30,Math.ceil(1000/Math.max(1,ui.capabilities?.maxFPS ?? 34))):undefined
       if(pointer){pointer.flush(revision);event=await pointer.read(refresh)}
       else{ui.flush();event={key:await ui.key(refresh)}}
       if(!event)continue
       let cmd
       if(event.kind==='pointer'){
+        if(ui.cols!==cols||ui.rows!==rows||event.revision!=null&&event.revision!==revision)continue
         if(small||dialog||event.button!==0||event.action!=='press')continue
         const {col:x,row:y}=event
         if(x>=5&&x<77&&y>=2&&y<3+h){
@@ -93,6 +96,7 @@ export async function tracker(ui){
       if(small)continue
       if(cmd===' '){
         if(player)stop()
+        else if(!play)msg='Playback unavailable. W saves WAV.'
         else try{player=play(song,error=>{player=null;msg=error});start=Date.now()}catch{msg='Playback unavailable. W saves WAV.'}
         continue
       }
