@@ -41,6 +41,8 @@ Use step 0 to enter notes on several lanes at the same row. A solo overrides
 the current mutes until you turn it off. Changing a mute leaves solo mode.
 Monitoring only affects the next preview. Saves and confirmed FM submissions
 always include every lane. Hosts can omit playback, save or FM services.
+If the window shrinks below the grid size, W still saves and Q offers
+to discard unsaved edits. Resize to see the full FM prompt before publishing.
 Playback uses Windows PowerShell SoundPlayer, macOS afplay or Linux ffplay.
 WAV export works without a sound device. Use a terminal with SGR mouse
 support for clicks. This version uses synthesized voices and linear pattern order.

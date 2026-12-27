@@ -74,7 +74,14 @@ export async function tracker(ui){
         s.put(x,y,txt,{fg,bg})
         if(cmd)hits.push({x,y,end:x+txt.length,cmd})
       }
-      if(small)bar(0,0,dialog?'Esc cancels / Resize to confirm':'Resize to 48x14 or Q to exit')
+      const discard=dialog.startsWith('Discard')
+      const compactDiscard='Discard? Y/Esc'
+      if(small){
+        const prompt=discard&&cols>=compactDiscard.length?compactDiscard:'Esc cancels / Resize to confirm'
+        const actions=(save?'W save  ':'')+'Q exit  Resize to 48x14'
+        bar(0,0,fit(dialog?prompt:actions,cols))
+        if(rows>1&&!dialog&&msg)bar(0,1,fit(msg,cols))
+      }
       else if(help){
         const lines=[
           ' TAF / TRACKER    ? or Esc returns',
@@ -172,16 +179,19 @@ export async function tracker(ui){
       if(!cmd||cmd==='resize')continue
       msg=''
       if(dialog){
-        if(cmd==='y'&&!small){
-          if(dialog.startsWith('Discard'))return
-          try{msg=await publish(structuredClone(song))}catch{msg='FM upload unconfirmed. Check the station before retrying.'}
+        if(cmd==='y'&&ui.cols===cols&&ui.rows===rows){
+          if(discard){
+            if(!small||cols>=compactDiscard.length)return
+          }else if(!small){
+            try{msg=await publish(structuredClone(song))}catch{msg='FM upload unconfirmed. Check the station before retrying.'}
+          }
         }
         dialog=''
         continue
       }
       if(cmd==='q'){if(!dirty)return;stop();help=false;dialog='Discard unsaved edits?';continue}
-      if(small)continue
-      if(help){if(cmd==='?'||cmd==='escape')help=false;continue}
+      if(small&&cmd!=='w'&&cmd!=='escape')continue
+      if(help&&!small){if(cmd==='?'||cmd==='escape')help=false;continue}
       if(cmd==='?'){help=true;continue}
       if(cmd===' '||cmd==='enter'){
         if(player)stop()

@@ -172,3 +172,31 @@ test('narrow CP437 session retains step and edit across terminal resize',async()
     assert.doesNotMatch(output,/\x1b\[\?100[02]h/)
   }finally{session.close()}
 })
+
+test('after shrinking the terminal, save or confirm discard without publishing a hidden prompt',async()=>{
+  for(const discard of [true,false]){
+    const screen=new Screen(80,25)
+    const inputs=['z','p','resize','y','q',...(discard?['y']:['escape','w','q'])]
+    let saved,published=false,confirmed=false
+    await tracker({screen,get cols(){return screen.cols},get rows(){return screen.rows},flush(){},
+      capabilities:{encoding:'cp437',pointer:false},
+      services:{save:s=>saved=structuredClone(s),publish(){published=true}},
+      key(){
+        const key=inputs.shift(),text=screen.ch.join('')
+        assert.ok(key,'unexpected extra input')
+        if(key==='resize'){
+          assert.match(text,/Publish full song/)
+          screen.resize(40,12)
+          return {name:'resize'}
+        }
+        if(key==='y'&&text.includes('Discard? Y/Esc'))confirmed=true
+        if(key==='w')assert.match(text,/W save/)
+        return key==='escape'?{name:key}:{name:'char',ch:key}
+      }})
+    assert.equal(inputs.length,0)
+    assert.equal(confirmed,discard)
+    assert.equal(published,false)
+    if(discard)assert.equal(saved,undefined)
+    else assert.equal(saved.patterns[0][0],60)
+  }
+})
