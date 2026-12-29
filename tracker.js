@@ -52,10 +52,10 @@ export async function tracker(ui){
     while(true){
       check?.()
       const {screen:s,cols,rows,capabilities:caps}=ui
-      const still=ui.reducedMotion||caps?.reducedMotion||caps?.plain
+      const still=ui.reducedMotion||caps?.reducedMotion||caps?.plain||['slow','blocked'].includes(caps?.linkQuality)
       const profile={encoding:caps?.encoding??'utf8',width:'grapheme'}
       const fit=(text,n)=>clip(measure(String(text),profile),n)
-      const h=clamp(rows-6,32),small=cols<48||rows<14,compact=cols<80
+      const h=clamp(rows-6,32),small=cols<48||rows<14,compact=cols<80||rows<18
       const left=compact?4:5,stride=compact?5:9
       const dirty=version!==savedVersion
       if(player&&!still){
