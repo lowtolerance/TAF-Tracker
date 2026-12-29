@@ -1,3 +1,4 @@
+import {styleBars} from './chrome.js'
 import {clip,measure} from './vendor/src/term/measure.js'
 import {fresh,pattern,voices,note} from './song.js'
 
@@ -171,6 +172,7 @@ export async function tracker(ui){
       }
       let event
       const refresh=player?Math.max(still?250:30,Math.ceil(1000/Math.max(1,caps?.maxFPS ?? 34))):undefined
+      styleBars(ui, [0,1,rows-1])
       if(pointer){pointer.flush(revision);event=await pointer.read(refresh)}
       else{ui.flush();event={key:await ui.key(refresh)}}
       if(!event)continue
