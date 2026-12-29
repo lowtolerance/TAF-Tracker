@@ -200,3 +200,15 @@ test('after shrinking the terminal, save or confirm discard without publishing a
     else assert.equal(saved.patterns[0][0],60)
   }
 })
+
+test('phone grid keeps lane eight and save accessible at 32 to 47 columns',async()=>{
+  for(const cols of [32,36,40,47]){
+    let saved
+    await rehearse({save:s=>saved=structuredClone(s)},['8','z','w','q'],{
+      cols,rows:14,inspect(screen,action){
+        if(action==='w')assert.match(screen.ch.slice(3*cols,4*cols).join(''),/C-4/)
+      }
+    })
+    assert.equal(saved.patterns[0][7],60)
+  }
+})
