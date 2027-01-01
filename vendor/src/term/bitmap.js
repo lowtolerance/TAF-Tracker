@@ -1,4 +1,4 @@
-import { rgb } from './screen.js';
+import { blocks, validFrame } from './raster-cells.js';
 import { deflateSync } from 'node:zlib';
 import { diagnosticSources, presentation } from '../session/presentation.js';
 
@@ -158,14 +158,6 @@ function sixel({pixels,width,height,pitch=width},{index,colors},w,h) {
   return out + st;
 }
 
-function validFrame(frame) {
-  if (!frame) return false;
-  const {pixels,width,height,pitch=width} = frame;
-  return positive(width) && positive(height) && width*height <= 524288 &&
-    pixels instanceof Uint16Array && Number.isSafeInteger(pitch) && pitch >= width &&
-    pixels.length >= (height-1)*pitch + width;
-}
-
 // Reserve a row. Adaptive Kitty and Sixel also fit the transmitted raster.
 function encode(mode, id, cw, ch, limit, frame, cols, rows, adaptive=false, ceiling=maxBytes, region) {
   if (mode === 'text' || !frame || !positive(cols) || !positive(rows) || (!region && rows < 2)) return '';
@@ -282,24 +274,6 @@ function surface(caps,request,id,budget) {
   };
 }
 
-// Center two vertical samples per character. Screen owns palette projection,
-// CP437 encoding, wide-cell retirement, diffing and last-cell avoidance.
-function blocks(screen,frame,cw,ch) {
-  const {width,height,pitch=width,pixels} = frame;
-  const fit = Math.min(screen.cols*cw/width,screen.rows*ch/height);
-  const cols = Math.max(1,Math.round(width*fit/cw));
-  const rows = Math.max(1,Math.round(height*fit/ch));
-  const left = Math.floor((screen.cols-cols)/2), top = Math.floor((screen.rows-rows)/2);
-  function sample(x,y) {
-    const v = pixels[Math.floor(y*height/(rows*2))*pitch + Math.floor(x*width/cols)];
-    return rgb((v>>11)*255/31,((v>>5)&63)*255/63,(v&31)*255/31);
-  }
-  screen.clear();
-  screen.hideCursor();
-  for (let y=0;y<rows;y++) for (let x=0;x<cols;x++)
-    screen.set(left+x,top+y,'▀',sample(x,2*y),sample(x,2*y+1));
-}
-
 // Bind to the actual session. No caller-supplied profile can upgrade its grants.
 export function adaptiveDisplay(session,{request='text',maxBitmapBytes=maxBytes,id=731,webRegion=false}={}) {
   const output = presentation.get(session);
@@ -308,14 +282,22 @@ export function adaptiveDisplay(session,{request='text',maxBitmapBytes=maxBytes,
       !Number.isInteger(maxBitmapBytes) || maxBitmapBytes < 1 || maxBitmapBytes > maxBytes)
     throw RangeError('Invalid adaptive display options');
   const web = diagnosticSources.get(session)?.transport.kind === 'web';
-  let active, signature, overlay;
+  let active, signature, overlay, history={};
   function release() {
     if (output.bitmap===overlay && overlay) overlay.release(session);
     active?.release(session);
     active = signature = undefined;
+    history={};
   }
-  function present(frame,description='Image') {
-    if (session.closed || session.transferring || output.blocked()) return 'skipped';
+  function present(frame,description='Image',hud='',compact=false) {
+    if (session.closed || session.transferring) return 'skipped';
+    // Revoke our own image even under pressure. The normal cell diff can
+    // wait behind cleanup on drain. Never queue or encode a blocked bitmap.
+    if (output.blocked()) {
+      if (!active || output.bitmap?.release !== active.release ||
+          graphicsMode(output.graphics(),request) !== 'text') return 'skipped';
+      release();
+    }
     if (!validFrame(frame)) { release(); return 'skipped'; }
     if (output.plain) {
       output.onSemantics([{role:'status',label:String(description).slice(0,512)}]);
@@ -332,10 +314,10 @@ export function adaptiveDisplay(session,{request='text',maxBitmapBytes=maxBytes,
       if (mode !== 'text') active = surface(caps,mode,id,maxBitmapBytes);
       signature = key;
     }
-    if (output.blocked() || session.closed) return 'skipped';
+    if (session.closed || (output.blocked() && active)) return 'skipped';
     if (active?.present(session,frame)) return mode;
     if (session.closed) return 'skipped';
-    blocks(session.screen,frame,cw,ch);
+    blocks(session.screen,frame,cw,ch,caps,hud,compact,history);
     session.flush();
     return 'blocks';
   }
