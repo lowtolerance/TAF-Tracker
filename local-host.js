@@ -18,11 +18,11 @@ export function options(argv) {
       linkBytesPerSecond=+raw
       continue
     }
-    if(!literal && ['--reduced-motion','--ansi','--detect','--keyboard-only','--client-report'].includes(arg)) flags.add(arg)
+    if(!literal && ['--reduced-motion','--ansi','--detect','--no-rbi','--keyboard-only','--client-report'].includes(arg)) flags.add(arg)
     else args.push(arg)
   }
   if(flags.has('--ansi') && flags.has('--detect')) throw Error('Choose --ansi or --detect')
-  return {args,linkBytesPerSecond,reducedMotion:flags.has('--reduced-motion'),ansi:flags.has('--ansi'),detect:flags.has('--detect'),
+  return {args,linkBytesPerSecond,reducedMotion:flags.has('--reduced-motion'),ansi:flags.has('--ansi'),detect:flags.has('--detect'),rbi:flags.has('--detect')&&!flags.has('--no-rbi'),
     keys:flags.has('--keyboard-only'),report:flags.has('--client-report')}
 }
 
@@ -32,7 +32,7 @@ export async function launch(app,services,settings,{interrupt=true,input,output,
   wire.reducedMotion=settings.reducedMotion===true
   let session
   try{
-    session=await openLocalSession(wire,{detect,linkBytesPerSecond:settings.linkBytesPerSecond,mouse:keys||ansi?'none':undefined,diagnostics:report})
+    session=await openLocalSession(wire,{detect,rbi:settings.rbi===true,linkBytesPerSecond:settings.linkBytesPerSecond,mouse:keys||ansi?'none':undefined,diagnostics:report})
     return await runApp(session,app,services)
   }catch(error){
     if(!(error instanceof Disconnected))throw error

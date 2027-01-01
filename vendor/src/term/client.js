@@ -42,6 +42,11 @@ export function clientCaps(base, preferences = {}) {
 
 function resolve(caps, report, allow, preferences) {
   const {client,features:f} = report;
+  // A new IDX1 negotiation supersedes any copied or preconfigured grant.
+  if (Object.hasOwn(allow,'indexedGraphics') && caps.indexedGraphics)
+    caps = {...caps,indexedGraphics:false};
+  if (Object.hasOwn(allow,'renderInstructions') && caps.renderInstructions)
+    caps = {...caps,renderInstructions:false,renderView:false};
   if (report.status !== 'complete') return clientCaps(caps,preferences);
   const next = {...caps};
   if (client.source === 'xtversion' && client.family === 'modern' && caps.encoding === 'utf8')
@@ -57,6 +62,10 @@ function resolve(caps, report, allow, preferences) {
       Object.assign(result,{pixelMouse:true,cellWidth:f.cellWidth,cellHeight:f.cellHeight});
   }
   if (result.encoding !== 'cp437' && result.color !== 16 && client.family !== 'mux') {
+    if (allow.indexedGraphics && f.indexedGraphics && !result.graphicsDisabled)
+      result.indexedGraphics = true;
+    if (allow.renderInstructions && f.renderInstructions && !result.graphicsDisabled)
+      Object.assign(result,{renderInstructions:true,renderView:f.renderView === true});
     if (allow.kittyGraphics && f.kittyGraphics) {
       result.kittyGraphics = true;
       if (f.cellWidth && f.cellHeight) Object.assign(result,{cellWidth:f.cellWidth,cellHeight:f.cellHeight});
@@ -75,18 +84,26 @@ export async function detectClient(t, {timeoutMs = 400, allow = {}, choices:pref
   if (t.listenerCount?.('data') || inputHandoffs.has(t) || reports.has(t)) throw Error('Client input already in use');
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2000) throw RangeError('Invalid negotiation timeout');
   if (typeof plain !== 'boolean' || Object.entries(allow).some(([k,v]) =>
-    !['mouse','sixel','kittyGraphics','keyboard','pixelMouse'].includes(k) || typeof v !== 'boolean')) throw TypeError('Invalid negotiation options');
+    !['mouse','sixel','kittyGraphics','indexedGraphics','renderInstructions','keyboard','pixelMouse'].includes(k) || typeof v !== 'boolean')) throw TypeError('Invalid negotiation options');
   allow = {...allow};
   preferences = {...preferences};
   clientCaps(t.caps,preferences);
   const initial = inspectClient(t);
   const started = performance.now();
   let queryBytes = 0;
-  const skip = plain || t.kind === 'web' || (t.kind === 'stdio' && !t.interactive) ||
-    ['mux','basic','virtual'].includes(initial.client.family);
+  // Only an explicit IDX1 request can probe a web byte client. Keep its
+  // existing passive path for every other caller, including cell-only UIs.
+  const web = t.kind === 'web';
+  const indexed = allow.indexedGraphics === true && !t.caps.graphicsDisabled &&
+    (preferences.encoding ?? t.caps.encoding) === 'utf8' && (preferences.color ?? t.caps.color) !== 16;
+  const versionOnlyRequest = allow.indexedGraphics && !Object.keys(allow).some(k=>k!=='indexedGraphics' && allow[k]);
+  const onlyVersion = indexed && (web || versionOnlyRequest);
+  const skip = plain || ((web || versionOnlyRequest) && !indexed) ||
+    (t.kind === 'stdio' && !t.interactive) ||
+    (!web && ['mux','basic','virtual'].includes(initial.client.family));
   return new Promise((resolvePromise,reject) => {
     let held = [], bytes = 0, received = 0, decoder, timer, blocked = false, pending, report;
-    const protocol = probe(initial.client,allow.kittyGraphics,send,() => finish('complete'));
+    const protocol = probe(initial.client,allow.kittyGraphics,send,() => finish('complete'),{indexed,onlyVersion});
     const filter = skip ? undefined : filterReplies(protocol.consume,output);
     function output(chunk) {
       if (t.closed) return;
@@ -213,7 +230,9 @@ export function clientDiagnostics(session,audio) {
     negotiation:Object.freeze({status,...(timings.get(transport) ?? {queryBytes:0,elapsedMs:0})}),
     observed:Object.freeze({...features}),
     effective:Object.freeze({...view,pointerMode:pointer,graphics,
-      activeGraphics:output.bitmap?.mode ?? 'text',
+      ...(state==='open' && session.bitmapReady && output.graphics().indexedGraphics && {indexedGraphics:true}),
+      activeGraphics:output.bitmap?.mode ?? output.scene?.mode ?? 'text',
+      ...(output.scene && {scene:Object.freeze({state:output.scene.state,...output.scene.counters})}),
       maxFPS:state === 'open' ? view.maxFPS : 0,
       audio:audioState(view.plain ? undefined : audio)}),
     reasons:Object.freeze(reasons),
@@ -223,27 +242,41 @@ export function clientDiagnostics(session,audio) {
 
 // Standard SSH/Telnet connection callback helper. Start input capture before
 // yielding to the host. Existing passive adapters still support custom readers.
-export async function openRemoteSession(transport,{detect=true,timeoutMs,...options}={}) {
-  if (!['ssh','telnet'].includes(transport?.kind) || transport.cells || typeof detect!=='boolean')
-    throw TypeError('Expected SSH or Telnet bytes and a boolean detect option');
+// Load the drawing encoder only for a client that said it can use it.
+async function drawn(transport,rbi,options) {
+  if (rbi) options.scene = await sceneFor(transport.caps);
+}
+/** For a host with its own session. Undefined unless detection granted RBI. */
+export async function sceneFor(caps) {
+  if (!caps?.renderInstructions) return;
+  const {rbiSurface} = await import('./rbi.js');
+  return rbiSurface({view:caps.renderView === true});
+}
+
+// rbi lets a client such as Relay draw the whole session from instructions.
+export async function openRemoteSession(transport,{detect=true,timeoutMs,rbi=false,...options}={}) {
+  if (!['ssh','telnet'].includes(transport?.kind) || transport.cells || typeof detect!=='boolean' || typeof rbi!=='boolean')
+    throw TypeError('Expected SSH or Telnet bytes and boolean detect and rbi options');
   const {encoding,color} = transport.caps;
   if (detect && !options.plain && !options.bitmap && encoding==='utf8' && color!==16) {
-    await detectClient(transport,{timeoutMs,allow:{kittyGraphics:true,sixel:true}});
+    await detectClient(transport,{timeoutMs,allow:{kittyGraphics:true,sixel:true,renderInstructions:rbi}});
     options.bitmap = caps=>bitmapSurface(caps,'auto');
+    await drawn(transport,rbi,options);
   }
   return new TerminalSession(transport,options);
 }
 
 // Local interactive hosts only. Register the single reader before yielding.
-export async function openLocalSession(terminal,{detect=false,...options}={}) {
+export async function openLocalSession(terminal,{detect=false,rbi=false,...options}={}) {
   if (terminal?.kind !== 'stdio') throw TypeError('Expected a local stdio transport');
   if (detect) {
     if (detect !== true || options.plain || options.bitmap) throw Error('Choose detection or a forced presentation.');
     const mouse = options.mouse === undefined;
     await detectClient(terminal,{allow:{
-      kittyGraphics:true,sixel:true,keyboard:true,mouse,pixelMouse:mouse,
+      kittyGraphics:true,sixel:true,keyboard:true,mouse,pixelMouse:mouse,renderInstructions:rbi===true,
     }});
     options.bitmap = caps=>bitmapSurface(caps,'auto');
+    await drawn(terminal,rbi===true,options);
   }
   return new TerminalSession(terminal,options);
 }

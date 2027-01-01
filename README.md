@@ -75,6 +75,10 @@ matching options. Audio, file access and network permissions remain independent.
 The vendored runtime source is pinned in `vendor/TAF-REVISION`. Embedded hosts
 own their connection and should supply the scoped TAF app view directly.
 
+With `--detect`, a client that supports RBI, such as Relay's experimental build, draws the app from
+instructions. Add `--no-rbi` to stay in text, for example to copy from a Relay build without `VIEW1`.
+Every other terminal gets the same output as before.
+
 Pass `--bytes-per-second=2400` for adaptive drawing based on an estimated
 link speed. File transfers keep their own limits. Use `--reduced-motion`
 to set the caller's motion preference. Both work with passive `--ansi`
